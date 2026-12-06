@@ -7,6 +7,7 @@
 | Skill | 解决的问题 | 适用边界 |
 | --- | --- | --- |
 | [`ship`](skills/ship/SKILL.md) | 面向**本地 Demo 已写好且已买好域名**的项目，按实际形态与域名现状裁剪并推进从**接入 Cloudflare DNS 与无中断 DNSSEC 迁移**到**托管配置与 CI/CD 门禁、HTTPS/安全头/费用硬上限与限流、首次部署与公网真实验收、统计与 SEO 收尾、持续外部巡检与回退**的全流程。 | 覆盖买好域名后的全部 Cloudflare DNS 接入、发布上线与持续运维；不处理买域名本身、业务功能开发或非 Cloudflare 平台部署。 |
+| [`ship-check`](skills/ship-check/SKILL.md) | 面向准备上线或演进中的软件项目（含 AI 辅助生成的原型与应用），先读取真实代码与配置建立产品画像并裁剪不适用项，再对照覆盖认证授权、数据完整性、安全合规、基础设施、可观测性、测试、计费、集成、AI 治理、前端韧性、代码健康与责任归属的 160 项清单逐域检查，基于代码证据按严重度输出 **Top 10 优先修复清单**与**无法确认清单**。 | 默认严格只读不改代码，获用户确认后再逐项修复；不执行云平台实际部署（Cloudflare 上线请使用 `ship`），也不替代正式法务或第三方渗透测试。 |
 
 ## 安装
 
@@ -18,19 +19,20 @@
 npx -y skills add Ethereal49/skills -g --all
 ```
 
-只安装 `ship`：
+按需安装单个 Skill：
 
 ```bash
 npx -y skills add Ethereal49/skills --skill ship -g
+npx -y skills add Ethereal49/skills --skill ship-check -g
 ```
 
 ### 手动安装（按客户端目录）
 
-将仓库中的 `skills/ship` 目录复制到对应客户端的全局或项目级 skills 目录即可：
+将仓库中的 `skills/<skill-name>` 目录（如 `skills/ship`、`skills/ship-check`）复制到对应客户端的全局或项目级 skills 目录即可：
 
-- **通用 / Codex / Antigravity**：`~/.agents/skills/ship` 或项目 `.agents/skills/ship`
-- **Claude Code**：`~/.claude/skills/ship` 或项目 `.claude/skills/ship`
-- **Pi**：`~/.pi/agent/skills/ship`
+- **通用 / Codex / Antigravity**：`~/.agents/skills/<skill-name>` 或项目 `.agents/skills/<skill-name>`
+- **Claude Code**：`~/.claude/skills/<skill-name>` 或项目 `.claude/skills/<skill-name>`
+- **Pi**：`~/.pi/agent/skills/<skill-name>`
 
 ## 使用示例
 
@@ -38,14 +40,16 @@ npx -y skills add Ethereal49/skills --skill ship -g
 
 - “Demo 写好了，域名刚买好准备接入 Cloudflare 上线，用 ship 带我走完整流程。”
 - “用 ship 给这个已接好 Cloudflare DNS 的 Workers + D1 API 补齐门禁、安全防线、外网验收和外部巡检。”
+- “用 ship-check 当我的软件工程审查员，先读真实代码和配置，给我列出最值得修复的 Top 10 风险，先不要改代码。”
 
 ## 运行依赖
 
 - 支持 Agent Skills 标准的任意 AI 编码客户端（Claude Code / Codex / Antigravity / Pi 等）
-- **Python 3**（用于运行零第三方依赖的只读脚本：`inspect_project.py`、`check_dns.py`、`smoke_check.py`）
-- **可选 CLI**：`wrangler`、`gh`、`node`（用于获确认后的自动化配置与部署；缺少时自动降级为精确控制台步骤）
+- **Python 3**（用于运行零第三方依赖的只读脚本：`ship` 的 `inspect_project.py` / `check_dns.py` / `smoke_check.py`，以及 `ship-check` 的 `scan_repo.py`）
+- **可选 CLI**：`wrangler`、`gh`、`node`（用于 `ship` 获确认后的自动化配置与部署；缺少时自动降级为精确控制台步骤）
 
 ## 隐私与安全说明
 
 - `ship` 对所有远端写操作、Secrets 写入、计费限额修改、Git 推送与生产部署均设明确确认闸门；
+- `ship-check` 默认只读不修改任何项目文件，扫描到疑似密钥时仅报告路径、行号与凭据类型，不打印明文值；
 - 本仓库仅包含运行 Skill 所需的指令、参考文档与只读脚本，不包含任何密钥、本机路径或私有评测材料。
