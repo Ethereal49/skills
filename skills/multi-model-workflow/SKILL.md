@@ -75,10 +75,11 @@ description: 多模型协作写代码的流程。任一助手（Claude Code、Co
 
 ## hc 操作方法（每个代理都一样）
 
-0. **先确定协调者自己的 ID（每个任务一次）：** 运行 `echo $HC_TERMINAL_ID`。结果为空时，用 `hc ls --table` 或 `hc get <自己的名字>` 按名字、工作目录和父终端找到自己的 ID。2026-12-11 实测：Codex 设了 `shell_environment_policy.inherit = "core"` 时，它的 shell 里这个变量是空的。
-1. **启动，不带任务：** `hc run --bg --name <任务>-<角色> --parent <协调者 ID> --cwd <目录> <启动命令>`。
+0. **先确定协调者自己的 ID（每个任务一次）：** 运行 `echo $HC_TERMINAL_ID`。任务说明里要写这个 ID（见“任务说明”）。
+   - 结果为空时，hc 不知道谁启动了子代理：子代理没有父终端，被挡住、出错、退出的通知发不到协调者，协调者结束时子代理也不会跟着结束。这时用 `hc ls --table` 按名字和工作目录找到自己的 ID，并在第 1 条的每个 `hc run` 中加 `--parent <协调者 ID>`。
+   - 2026-12-11 实测：Codex 设了 `shell_environment_policy.inherit = "core"` 时，这个变量是空的，子代理的 `parent` 为 `None`。恢复默认设置后，Codex 的 shell 里有这个变量，不加 `--parent` 启动的子代理也自动以 Codex 为父终端（`die_with_parent` 为 true）。
+1. **启动，不带任务：** `hc run --bg --name <任务>-<角色> --cwd <目录> <启动命令>`。
    - 名字只能用小写字母、数字、`-`、`_`、`.`，1 到 32 个字符，以字母或数字开头（大写字母会被 hc 拒绝）。
-   - `--parent` 一定要加。不加时，如果协调者的 `$HC_TERMINAL_ID` 是空的，子代理就没有父终端：hc 的被挡住、出错、退出通知发不到协调者，协调者结束时子代理也不会跟着结束（2026-12-11 实测：Codex 协调者启动的子代理 `parent` 为 `None`）。
 2. **等待就绪：** 先 `hc wait <名字> --timeout 30`，再 `hc read <名字> --lines 0` 看屏幕。
    - 屏幕上是“是否信任这个文件夹”的提问：先确认路径是本流程的仓库或 worktree，再选“信任”。
      - Codex 和 agy：光标默认在“信任”上，运行 `hc keys <名字> Enter`（键名用 `Enter`；2026-12-09 小写 `enter` 在 agy 的信任提问上没有生效）。
