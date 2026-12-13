@@ -14,6 +14,8 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from html.parser import HTMLParser
+from pathlib import Path
 from typing import Any, Callable
 
 
@@ -83,16 +85,110 @@ def sitemap_locs(url: str, headers: dict[str, str], timeout: int, depth: int = 0
     return locs
 
 
-def readable_without_js(body: bytes) -> str:
-    """返回问题描述；正文在原始 HTML 里可读时返回空串。"""
-    text = body.decode("utf-8", "replace")
-    h1 = re.search(r"<h1\b[^>]*>(.*?)</h1>", text, re.S | re.I)
-    if not h1 or not html.unescape(re.sub(r"<[^>]+>", "", h1.group(1))).strip():
-        return "原始 HTML 没有非空 <h1>"
-    visible = re.sub(r"<(script|style)\b.*?</\1>", "", text, flags=re.S | re.I)
-    visible = html.unescape(re.sub(r"<[^>]+>", " ", visible)).lower()
+class Page(HTMLParser):
+    """按启用脚本的方式解析原始 HTML，但不执行脚本。"""
+
+    # title 不论在不在 head 里都不算正文（省略 <head> 时也一样）。
+    excluded = {"head", "title", "script", "style", "template", "noscript"}
+    head_tags = {"title", "meta", "link", "style", "script", "base", "noscript", "template"}
+    void = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"}
+    # 隐式闭合按 HTML 标准：开始标签 → (要关闭的最近祖先, 向上查找时遇到就停的元素)。
+    _special = set("address applet area article aside base basefont bgsound blockquote body br button caption center col "
+                   "colgroup dd details dir div dl dt embed fieldset figcaption figure footer form frame frameset h1 h2 h3 "
+                   "h4 h5 h6 head header hgroup hr html iframe img input keygen li link listing main marquee menu meta nav "
+                   "noembed noframes noscript object ol p param plaintext pre script search section select source style "
+                   "summary table tbody td template textarea tfoot th thead title tr track ul wbr xmp".split())
+    _list_stop = _special - {"address", "div", "p"}
+    _button_scope = {"applet", "caption", "html", "table", "td", "th", "marquee", "object", "template", "button"}
+    _blocks = ("address article aside blockquote details div dl fieldset figcaption figure footer form h1 h2 h3 h4 h5 h6 "
+               "header hgroup hr main menu nav ol p pre section table ul").split()
+    implied = dict.fromkeys(_blocks, ({"p"}, _button_scope))
+    implied.update({
+        "li": ({"li"}, _list_stop),
+        "dt": ({"dt", "dd"}, _list_stop), "dd": ({"dt", "dd"}, _list_stop),
+        "tr": ({"tr", "td", "th"}, {"html", "table", "template", "tbody", "thead", "tfoot"}),
+        "td": ({"td", "th"}, {"html", "table", "template", "tr"}), "th": ({"td", "th"}, {"html", "table", "template", "tr"}),
+        "option": ({"option"}, None), "optgroup": ({"option", "optgroup"}, None),  # None：只看栈顶
+    })
+
+    def __init__(self, source: str):
+        super().__init__()
+        self.parts = []
+        self.hrefs = set()
+        self.stack = []
+        self.skip_depth = 0
+        self.has_h1 = False
+        self.feed(source)
+        self.close()
+        self.text = " ".join(" ".join(self.parts).split())
+
+    def handle_starttag(self, tag, attrs):
+        if self.stack and self.stack[-1] == "head" and tag not in self.head_tags:
+            self.handle_endtag("head")
+        # 连续省略结束标签时（<li><p>甲<li>），要关的元素不一定在栈顶：向上找到它再关，直到没有可关的。
+        targets, stop = self.implied.get(tag, ((), ()))
+        while targets:
+            for el in reversed(self.stack):
+                if el in targets:
+                    self.handle_endtag(el)
+                    break
+                if stop is None or el in stop:
+                    targets = ()
+                    break
+            else:
+                targets = ()
+        attrs = dict(attrs)
+        if tag not in self.void:
+            self.stack.append(tag)
+            if not self.skip_depth and (tag in self.excluded or "hidden" in attrs):
+                self.skip_depth = len(self.stack)
+        if self.skip_depth:
+            return
+        if tag == "a" and (href := attrs.get("href")):
+            self.hrefs.add(href)
+
+    def handle_endtag(self, tag):
+        for i in range(len(self.stack) - 1, -1, -1):
+            if self.stack[i] == tag:
+                del self.stack[i:]
+                if self.skip_depth > i:
+                    self.skip_depth = 0
+                break
+
+    def handle_data(self, data):
+        if not data.strip():
+            return
+        if self.stack and self.stack[-1] == "head":
+            self.handle_endtag("head")
+        if not self.skip_depth:
+            self.parts.append(data)
+            if "h1" in self.stack:
+                self.has_h1 = True
+
+
+def readable_without_js(body: bytes, *, seen: dict[str, str] | None = None, url: str = "") -> str:
+    """返回问题描述；正文在原始 HTML 里可读且不重复时返回空串。"""
+    page = Page(body.decode("utf-8", "replace"))
+    issues = []
+    if not page.has_h1:
+        issues.append("原始 HTML 没有非空 <h1>")
+    visible = page.text.lower()
     hits = [p for p in PLACEHOLDER_TEXTS if p in visible]
-    return f"原始 HTML 含占位文字：{', '.join(hits)}" if hits else ""
+    if hits:
+        issues.append(f"原始 HTML 含占位文字：{', '.join(hits)}")
+    if seen is not None:
+        first = seen.setdefault(page.text, url)
+        if first != url:
+            issues.append(f"与 {first} 正文相同")
+    return "；".join(issues)
+
+
+def check_local_pages(root: str) -> None:
+    seen = {}
+    for path in sorted(Path(root).rglob("*.html")):
+        issue = readable_without_js(path.read_bytes(), seen=seen, url=str(path))
+        if issue:
+            raise SystemExit(f"{path}：{issue}")
 
 
 def lookup_json_path(payload: Any, dotted_path: str) -> tuple[bool, Any]:
@@ -172,19 +268,20 @@ def build_checks(args: argparse.Namespace, base_url: str) -> list[tuple[str, Cal
                 step = len(locs) / args.sitemap_limit
                 sample = [locs[int(i * step)] for i in range(args.sitemap_limit)]
             problems = []
+            seen = {}
             for loc in sample:
                 loc_parts = urllib.parse.urlsplit(loc)
                 if (loc_parts.scheme, loc_parts.netloc) != (parsed.scheme, parsed.netloc):
                     problems.append(f"{loc}：不在主域 {parsed.scheme}://{parsed.netloc}")
                     continue
                 status, body, _ = http_request(loc, headers=ua_headers, timeout=args.timeout)
-                issue = f"HTTP {status}" if status != 200 else readable_without_js(body)
+                issue = f"HTTP {status}" if status != 200 else readable_without_js(body, seen=seen, url=loc)
                 if issue:
                     problems.append(f"{loc}：{issue}")
             if problems:
                 shown = "；".join(problems[:10]) + (f"；另有 {len(problems) - 10} 个" if len(problems) > 10 else "")
                 raise AssertionError(f"{len(problems)}/{len(sample)} 个网址不合格：{shown}")
-            return f"{len(sample)}/{len(locs)} 个网址返回 200，原始 HTML 有正文"
+            return f"{len(sample)}/{len(locs)} 个网址返回 200，原始 HTML 有正文且互不重复"
 
         checks.append((f"sitemap:{sm_path}", check_sitemap))
 
@@ -292,7 +389,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--allow-http", action="store_true", help="允许 http://（仅限本地测试或验证）")
     parser.add_argument("--check-www", action="store_true", help="检查 www 子域是否正确重定向到主域")
     parser.add_argument("--path", action="append", help="待测路径，可重复；/path::期望文本 断言正文包含，/path::!文本 断言不包含，可连写多段")
-    parser.add_argument("--sitemap", nargs="?", const="/sitemap.xml", help="抓 sitemap（默认 /sitemap.xml，支持一层索引）里的网址：都在主域、返回 200、原始 HTML 有非空 <h1> 且无占位文字")
+    parser.add_argument("--sitemap", nargs="?", const="/sitemap.xml", help="抓 sitemap（默认 /sitemap.xml，支持一层索引）里的网址：都在主域、返回 200、原始 HTML 有非空 <h1>、无占位文字且正文不重复")
     parser.add_argument("--sitemap-limit", type=int, default=0, help="网址很多时均匀抽查的个数，0 为全部")
     parser.add_argument("--not-found-path", help="验证不存在路径返回非空 404 页")
     parser.add_argument("--json-check", action="append", help="校验 JSON 接口，格式 /api/health 或 /api/health::key=val")

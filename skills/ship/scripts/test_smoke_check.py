@@ -68,5 +68,38 @@ class SmokeCheckTest(unittest.TestCase):
         self.assertEqual(smoke_check.readable_without_js(GOOD.encode()), "")
 
 
+    def test_noscript_and_hidden_text_is_not_page_text(self) -> None:
+        # 开启脚本的解析器（浏览器、谷歌、多数抓取器）丢掉 noscript；提取器常丢掉 hidden。
+        self.assertIn("没有非空 <h1>", smoke_check.readable_without_js("<noscript><h1>正文</h1></noscript>".encode()))
+        page = smoke_check.Page('<div hidden><h1>隐藏</h1><a href="/x">甲</a></div><a href="/y">乙</a>')
+        self.assertEqual((page.text, page.hrefs, page.has_h1), ("乙", {"/y"}, False))
+
+    def test_head_and_title_are_not_page_text(self) -> None:
+        for source in ("<head><title>A</title><body><h1>正文</h1>",
+                       "<title>A</title><h1>正文</h1>",
+                       '<head><meta charset="utf-8"><noscript><h1>隐藏</h1></noscript>'
+                       '<script>"<body>"</script><main><h1>正文</h1></main>'):
+            with self.subTest(source=source):
+                self.assertEqual(smoke_check.Page(source).text, "正文")
+
+    def test_implied_end_tags_close_hidden_elements(self) -> None:
+        for source in ("<ul><li hidden>甲<li>乙</ul>", "<dl><dt hidden>甲<dd>乙</dl>",
+                       "<table><tr hidden><td>甲<tr><td>乙</table>", "<ul><li hidden><p>甲<li>乙</ul>"):
+            with self.subTest(source=source):
+                self.assertEqual(smoke_check.Page(source).text, "乙")
+        self.assertEqual(smoke_check.Page("<ul><li hidden><nav><li>甲</nav></ul>").text, "")
+
+    def test_identical_page_text_fails(self) -> None:
+        seen: dict[str, str] = {}
+        self.assertEqual(smoke_check.readable_without_js("<h1>A &amp; B</h1>".encode(), seen=seen, url="/a"), "")
+        issue = smoke_check.readable_without_js("<title>x</title><h1>A &#38; B</h1><noscript>不同</noscript>".encode(), seen=seen, url="/b")
+        self.assertIn("与 /a 正文相同", issue)
+        with tempfile.TemporaryDirectory() as root:
+            for name in ("a.html", "b.html"):
+                pathlib.Path(root, name).write_text(GOOD, encoding="utf-8")
+            with self.assertRaises(SystemExit) as caught:
+                smoke_check.check_local_pages(root)
+            self.assertIn("正文相同", str(caught.exception))
+
 if __name__ == "__main__":
     unittest.main()

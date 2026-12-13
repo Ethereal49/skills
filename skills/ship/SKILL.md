@@ -119,7 +119,11 @@ python3 <skill-dir>/scripts/smoke_check.py \
 
 - 动态接口 / MCP：加 `--json-check` 或 `--mcp-path`，必要时用 `wrangler tail` 核对真实请求 `outcome` 与 CPU 耗时，排除 `exceededCpu`。
 - 公开 Web 页面：在桌面与手机视口检查首屏、深链刷新、浏览器后退与控制台报错（已知的 Cloudflare 免费版自动注入 JS 检测被严格 CSP 拦截不影响功能，不为此放宽 CSP）。
-- **公开内容站：正文不跑 JS 也可读（阻断项）**。脚本只取原始 HTML，不执行 JS，正好模拟外部抓取器。每类内容页用一条 `--path` 断言正文：`--path '/<内容页>::<正文里的一句>::!正在加载'`（`::!文本` 表示不能出现）。再加 `--sitemap`：抓 sitemap 里的全部网址，逐个要求在主域上、返回 200、原始 HTML 有非空 `<h1>`、没有“正在加载”“需要启用 JavaScript”等占位文字；网址上万时加 `--sitemap-limit 200` 均匀抽查。任何一个不合格都不进第 6 步。
+- **公开内容站：每页专属正文在原始 HTML 里（阻断项）**。“200 + HTML 里有字”不算过。脚本按开启脚本的解析器（浏览器、谷歌、多数抓取器）取正文：去掉 `<head>`、`<title>`、`<script>`、`<style>`、`<template>`、`<noscript>` 和带 `hidden` 的元素，不执行 JS。
+  - 每类内容页用 `--path` 断言这一页自己该有的东西（名称和关键事实各一句）：`--path '/<内容页>::<页名>::<关键事实>::!正在加载'`（`::!文本` 表示不能出现）。至少抽 3 个不同内容页。
+  - 再加 `--sitemap`：抓全部网址，逐个要求在主域上、返回 200、正文里有非空 `<h1>`、没有“正在加载”“需要启用 JavaScript”等占位文字，且任意两页正文不能完全相同。网址上万时加 `--sitemap-limit 200` 均匀抽查。
+  - 正文不要放进 `<noscript>`，也不要用 `hidden` 属性藏：放普通元素，用外部 CSS 默认隐藏，再在 `<head>` 里加 `<noscript><link rel="stylesheet" href="nojs.css"></noscript>` 在无 JS 时显示。部署前在门禁里用 `python3 -c 'from smoke_check import check_local_pages; check_local_pages("<发布目录>")'` 对本地全部页面做同样检查。
+  - 任何一个不合格都不进第 6 步。
 - 内部路径保护：确认不存在构建配置、备份、源码或调试路径泄露（应返回 404）。
 - **回退就绪确认**：记录当前（及上一）部署版本 ID 与回退命令（`wrangler rollback`），确保随时可切回。
 
