@@ -1,6 +1,6 @@
 ---
 name: ship
-description: 将本地 Demo 已开发完成且已买好域名的项目安全发布到 Cloudflare 上线。自动探测项目形态与域名现状，依次推进接入 Cloudflare DNS 与无中断 DNSSEC 迁移、托管配置与 CI/CD 门禁、HTTPS/安全头/费用上限与限流、首次部署与公网真实验收、统计与 SEO 收尾、持续外部巡检与回退。用户说“帮我上线”“买好域名了准备发布”“部署到 Cloudflare”“ship 这个项目”或为 Cloudflare 项目补齐生产防线时使用；不处理买域名本身、业务功能开发或非 Cloudflare 平台部署。
+description: 将本地 Demo 已开发完成且已买好域名的项目安全发布到 Cloudflare 上线。自动探测项目形态与域名现状，依次推进接入 Cloudflare DNS 与无中断 DNSSEC 迁移、托管配置与 CI/CD 门禁、HTTPS/安全头/费用上限与限流、首次部署与公网真实验收、统计与 SEO 收尾（含域名邮箱和 Agent 就绪）、持续外部巡检与回退。用户说“帮我上线”“买好域名了准备发布”“部署到 Cloudflare”“ship 这个项目”或为 Cloudflare 项目补齐生产防线时使用；不处理买域名本身、业务功能开发或非 Cloudflare 平台部署。
 ---
 
 # ship：Cloudflare 生产发布与上线
@@ -42,11 +42,13 @@ python3 <skill-dir>/scripts/check_dns.py <domain> --pretty
 - **数据状态**：无状态，或含 D1 / R2 / KV / Queues / Durable Objects / 本地主库快照。
 - **暴露受众与仓库形态**：公开 Web 站 / 公开 API·MCP / 私有内部工具；单仓库直连或独立发布仓库。
 
-画像之外再确认三件事：
+画像之外再确认五件事：
 
 - **凭据与权限**：按本次启用的步骤列出需要的 Cloudflare 权限（见 [references/security-and-billing.md](references/security-and-billing.md) 第 0 节），运行 `wrangler whoami` 读当前令牌的权限，逐项对照，缺哪项先标出来，并写明这项从控制台补还是请用户建新令牌。不要等到中途被拒才发现。
 - **正文是否不跑 JS 也可读**（公开内容站）：用 `curl` 取首页和一类内容页的原始 HTML，看正文是否在里面。内容只靠 `#` 路由或前端脚本渲染时，搜索引擎和外部抓取器看到的只有外壳；这是公开内容站的上线阻断项，第 5 步必须验收通过。
 - **是否计划挂广告**（联盟广告或 AdSense）：问用户并记下。计划挂时，启用第 4、6 步的变现预留项。
+- **域名邮箱**：用 `check_dns.py` 的 `has_mx_records` 和 `dig +short TXT _dmarc.<domain>` 看现状，再问用户要不要用域名收信（例如 `hello@<domain>`；站长工具、广告平台、联盟平台和隐私页常要一个联系邮箱）。要收信走第 2 步第 6 项的 Email Routing；不收也不发也要加防冒用记录。两种都要有 DMARC。
+- **Agent 就绪**（公开内容站或数据站）：问用户要不要让 AI 助手直接读站点内容或数据。要的话启用第 6 步的 Agent 就绪项；含只读 MCP 时，第 3、4 步按“静态资产 + 轻 Worker”画像处理（`run_worker_first` 只放 `/mcp`，并加限流）。
 
 若探测发现**阻断项**（目标目录无生产构建方式、Git 工作区存在影响发布文件的未提交改动、发现疑似硬编码密钥或 `.env` 未被忽略），先停下处理后再推进远端变更。
 
@@ -64,6 +66,7 @@ python3 <skill-dir>/scripts/check_dns.py <domain> --pretty
 3. **注册商替换 Nameservers**：把 Cloudflare 分配的 2 个 NS 地址交由用户在注册商控制台替换保存。**等待 NS 传播期间，可并行推进第 3 步的本地配置落盘**，但域名未 Active 前不执行第 5 步生产部署。
 4. **验证生效并启用新 DNSSEC**：运行 `python3 <skill-dir>/scripts/check_dns.py <domain> --expect-cloudflare --pretty` 确认 NS 指向 Cloudflare 且控制台为 **Active**；随后在 Cloudflare 开启 DNSSEC，引导用户把新 DS 记录填回注册商并用 `check_dns.py` 核对一致（如该 TLD 不支持则显式跳过）。
 5. **规划主域与 `www` 入口**：根域公开站确定唯一主域并用 301 跳转 `www`；二级子域或纯 API 站点按需跳过 `www`。
+6. **域名邮箱与防冒用**（已在 Cloudflare 的域名也做）：按 [references/dns-and-domain.md](references/dns-and-domain.md) 第 6 节。要收信：开 Cloudflare Email Routing，把 `hello@<domain>` 之类的地址转发到用户已验证的个人邮箱，再加 DMARC。不收也不发：加 null MX（`MX 0 .`）、`v=spf1 -all` 和 DMARC `p=reject`，防止别人冒用域名发诈骗邮件。获确认后再改 DNS；改完用 `dig` 核对记录，收信的还要从外部邮箱发一封测试信，确认转发到了。
 
 依据：IETF RFC 6781（DNSSEC 操作实践）与 RFC 1034/1035（DNS 权威委派与 TTL 缓存语义）。
 边界：Cloudflare Registrar 购买的域名免换 NS；少数 TLD 不支持 DNSSEC 只能跳过 DS 步骤；漏导存量 MX/TXT 会中断已有邮箱。
@@ -131,6 +134,7 @@ python3 <skill-dir>/scripts/smoke_check.py \
 
 - **非公开站、内部工具、纯 API / MCP**：显式跳过 SEO 与收录提交，确认响应或 `robots.txt` 禁止索引（`noindex`），并确认预览域名关闭或带 `noindex`。
 - **公开 Web 站点**：读取 [references/monitoring-and-seo.md](references/monitoring-and-seo.md)，核对 `robots.txt`、`sitemap.xml`、`canonical`、标题/描述/OG 分享图、隐私说明与轻量访问统计；**确认第 5 步外网验收通过后**，再引导或执行 Google Search Console、Bing Webmaster Tools 或 IndexNow 提交。收录细则：sitemap 列出**全部**可收录的内容网址，不列 noindex、跳转和 404 页；撤下已收录的页面用 `noindex` 并保持可抓取，不用 `robots.txt` 的 `Disallow`（禁抓后搜索引擎读不到 `noindex`，网址退不出索引）；提交后在 GSC 给重点网址“请求编入索引”（每个资源每天约 10 次）；记下“已编入索引”页数作为基线，写明数据日期。计划挂广告时，同时在站点根目录放 `ads.txt`（见 [references/security-and-billing.md](references/security-and-billing.md) 第 6 节）。
+- **Agent 就绪**（第 1 步记下要做时）：按 [references/monitoring-and-seo.md](references/monitoring-and-seo.md) 第 6 节，让 AI 助手不靠浏览器也能读站：`robots.txt` 的 `Content-Signal`、`/llms.txt`、内容页的 Markdown 版本、`/.well-known/` 下的发现文件和首页 `Link` 响应头；数据站再加只读 MCP（`/mcp`）、`/agent/` 接入页和 skill 索引。做完用 isitagentready.com 扫描，按报告补到满分；再从机房 IP 用 `curl` 抓一遍，确认没有被 Bot Fight Mode 挡住（第 4 步第 4 节）。
 
 依据：IETF RFC 9309（Robots 协议）与 RFC 6596（规范链接标准）。
 边界：提交 sitemap 或 IndexNow 收到 200/202 仅代表通知送达，不保证收录；无预渲染的纯客户端页面可能无法被完整索引。

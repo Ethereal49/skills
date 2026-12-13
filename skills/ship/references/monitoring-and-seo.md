@@ -86,3 +86,24 @@ jobs:
 每次后续更新遵循同一短闭环：
 
 `本地改动与自测 → 提交并推送主仓库 → 门禁通过并自动部署 → 核对线上版本与受影响入口 →（公开内容变更时）增量提交 IndexNow → 记录发布日志`
+
+## 6. Agent 就绪（第 6 步，第 1 步记下要做时）
+
+目标：AI 助手和抓取器不靠浏览器、不跑 JS，也能读到站点内容，知道去哪里查数据。按站点形态取用，静态站不为了这一项加 Worker。
+
+1. **`robots.txt` 加内容信号**：在 `User-agent: *` 组里加 `Content-Signal: search=yes, ai-input=yes, ai-train=<yes/no，问用户>`。不要为挡 AI 写 `Disallow`。
+2. **`/llms.txt`**：Markdown 写站点一句话简介、内容范围、数据日期和出处原则，再列主要入口（目录页、sitemap、`/agent/`、MCP 地址）。内容由构建脚本生成，和 sitemap 同步。
+3. **内容页的 Markdown 版本**：
+   - 静态站：构建时给每个内容页写一份 `.md`（例如 `/route/<id>/index.md`），HTML 的 `<head>` 加 `<link rel="alternate" type="text/markdown" href="...">`。
+   - 已有 Worker 的站：可以按 `Accept: text/markdown` 返回 Markdown，两种响应都带 `Vary: Accept`，HTML 字节不变。
+4. **发现文件**（放在 `/.well-known/`，在 `_headers` 里设对 `Content-Type`，加 `Access-Control-Allow-Origin: *`）：
+   - `/.well-known/api-catalog`：RFC 9727 linkset（`application/linkset+json`），指向数据接口、说明页和 MCP。
+   - 有 MCP 时：`/.well-known/mcp/server-card.json`，内容和 MCP 握手、`tools/list` 用同一份定义生成，不另写。
+   - 有 skill 时：`/.well-known/agent-skills/index.json`（带 `SKILL.md` 的 sha256），`npx skills add https://<domain>` 读这里。
+   - 首页响应头加 `Link: <https://<domain>/.well-known/api-catalog>; rel="api-catalog"`。静态站用 `_headers` 加，不需要 Worker。
+5. **只读 MCP**（数据站按需）：`/mcp` 用 Streamable HTTP、无会话、每个 POST 一条 JSON-RPC 消息；工具带 `title` 和 `readOnlyHint`（ChatGPT、VS Code 对没有只读标记的工具每次都要确认）；每条事实带出处；不收、不存个人资料。`run_worker_first` 只放 `/mcp`；请求体设上限（例如 64 KiB）并加单 IP 限流（[security-and-billing.md](security-and-billing.md) 第 2、3 节）。Workers 免费套餐每请求 10 ms CPU：一次调用只读几个预先切好的小文件，不在请求里解析整份数据。
+6. **`/agent/` 接入页**：写清各助手的接入方法（远程 MCP 地址、`claude mcp add --transport http …`、`codex mcp add …`、`npx skills add https://<domain>`），只写实测过的步骤，没测过的标出来。
+7. **验收**：
+   - 用 isitagentready.com 扫描站点，按报告补缺，目标满分；记下分数和日期。
+   - `curl` 逐个核对上面每个文件的状态码和 `Content-Type`；`curl -X POST https://<domain>/mcp` 发 `initialize` 和 `tools/list`，确认返回正确。
+   - 从机房 IP（GitHub Actions 或云主机）再抓一遍。被 `cf-mitigated: challenge` 挡住时，按 [security-and-billing.md](security-and-billing.md) 第 4 节处理 Bot Fight Mode。

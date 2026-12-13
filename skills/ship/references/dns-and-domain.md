@@ -65,3 +65,25 @@ python3 <skill-dir>/scripts/check_dns.py <domain> --pretty
 | 换 NS 后 `check_dns.py` 报 `SERVFAIL` | 换 NS 前未删旧 DNSSEC DS，或新 DS 填错字段 | 立刻去注册商删除错误/旧 DS 记录，待 TTL 过期恢复后再重填 Cloudflare 提供的正确 DS |
 | 超过 1 小时仍未 Active | 注册商仍残留第 3 个旧 NS，或拼写错误，或存在域名转移锁 | 在注册商核对只保留 Cloudflare 给出的 2 个 NS，无多余条目 |
 | 接入后网站能开但收不到邮件 | 未导入原有 MX/TXT，或误将 mail 子域开了橙云代理 | 补齐原有 MX/SPF/DKIM/DMARC，邮件相关 A/CNAME 切回灰云（DNS only） |
+
+## 6. 域名邮箱与防冒用（第 2 步第 6 项）
+
+先看现状：`dig +short MX <domain>`、`dig +short TXT <domain>`（找 `v=spf1`）、`dig +short TXT _dmarc.<domain>`。再按用户要不要收信二选一。
+
+### 要收信：Cloudflare Email Routing
+
+1. 控制台「域名 → 电子邮件 → 电子邮件路由」启用。Cloudflare 自动加三条 MX（`route1/2/3.mx.cloudflare.net`）和 SPF `v=spf1 include:_spf.mx.cloudflare.net ~all`，都是灰云。已有 null MX 或其他邮件服务的 MX 时先删掉，不要两套并存。
+2. 「目标地址」填用户的个人邮箱。目标地址是账户级的：同一账户的其他域名已验证过就直接选；没验证过，用户要在自己的邮箱点一次验证链接。
+3. 「自定义地址」加 `hello@<domain>` 之类的地址，动作选转发到上面的目标地址。是否开「全部捕获」由用户定（开了会收到更多垃圾信）。
+4. DMARC：控制台「电子邮件 → DMARC 管理」启用，它会给出带 Cloudflare 报告地址的 `_dmarc` 记录。域名只收不发时直接用 `p=reject`：`v=DMARC1; p=reject; rua=mailto:<Cloudflare 给的地址>`。以后要从域名发信（接发信服务并配 DKIM），先改成 `p=none` 观察报告，SPF、DKIM 都对齐后再回到 `reject`。
+5. 验收：`dig` 看到 MX、SPF、DMARC；从另一个外部邮箱给 `hello@<domain>` 发一封测试信，确认转发到了目标邮箱（垃圾箱也看一下）。
+
+Email Routing 只收信。要用域名发信，另接发信服务，按它的说明加 DKIM 和 SPF `include`。
+
+### 不收也不发：防冒用三条记录
+
+- `MX 0 .`（null MX，RFC 7505）：告诉对方本域名不收信。
+- 根域 TXT `v=spf1 -all`：本域名不发信。
+- `_dmarc` TXT `v=DMARC1; p=reject;`（想看报告时加 `rua=`）：冒用本域名的信直接拒收。
+
+三条都是 DNS only，不影响网站。改完用 `dig` 核对。

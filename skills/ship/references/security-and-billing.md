@@ -12,6 +12,8 @@
 | 第 3、5 步：部署 Workers 与自定义域 | Workers 脚本编辑、Workers 路由编辑 |
 | 第 4 步：TLS、跳转、限流、Bot | Zone 设置编辑、WAF 与规则编辑 |
 | 第 6、7 步：读访问数据（Web Analytics、HTTP 流量） | 账户和 Zone 的 Analytics 读 |
+| 第 2 步：域名邮箱（Email Routing、DMARC 管理） | Zone 的 Email Routing 规则编辑、DNS 编辑；目标地址是账户级的 Email Routing 地址权限，没有就走控制台 |
+| 第 6 步：只读 MCP 的 Worker | 同第 3、5 步（Workers 脚本编辑、Workers 路由编辑） |
 | 第 4 步：支出上限 | 没有对应的令牌权限，只能在控制台做 |
 
 - 以 `wrangler whoami` 的输出为准。常见情况是 wrangler 登录令牌有 Workers 写和 Zone 读，没有 DNS 写和 Analytics 读；缺的项要在第 1 步就标出，不要做到一半才被拒。
