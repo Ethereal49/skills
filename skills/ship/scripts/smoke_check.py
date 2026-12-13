@@ -5,8 +5,10 @@ from __future__ import annotations
 
 import argparse
 import gzip
+import html
 import json
 import os
+import re
 import sys
 import time
 import urllib.error
@@ -16,6 +18,15 @@ from typing import Any, Callable
 
 
 DEFAULT_UA = "ShipSmokeCheck/1.0"
+# 不跑 JS 的抓取器看到这些文字，说明正文要靠脚本渲染（大小写不敏感）
+PLACEHOLDER_TEXTS = (
+    "javascript required",
+    "enable javascript",
+    "需要启用 javascript",
+    "正在加载",
+    "loading...",
+    "pending",
+)
 
 
 class NoRedirectHandler(urllib.request.HTTPRedirectHandler):
@@ -61,6 +72,29 @@ def normalize_base_url(base_url: str, allow_http: bool) -> str:
     return f"{parsed.scheme}://{parsed.netloc}{parsed.path.rstrip('/')}"
 
 
+def sitemap_locs(url: str, headers: dict[str, str], timeout: int, depth: int = 0) -> list[str]:
+    status, body, _ = http_request(url, headers=headers, timeout=timeout)
+    if status != 200:
+        raise AssertionError(f"sitemap {url} 返回 HTTP {status}")
+    text = body.decode("utf-8", "replace")
+    locs = [html.unescape(loc.strip()) for loc in re.findall(r"<loc>(.*?)</loc>", text, re.S)]
+    if "<sitemapindex" in text and depth == 0:
+        return [page for child in locs for page in sitemap_locs(child, headers, timeout, depth + 1)]
+    return locs
+
+
+def readable_without_js(body: bytes) -> str:
+    """返回问题描述；正文在原始 HTML 里可读时返回空串。"""
+    text = body.decode("utf-8", "replace")
+    h1 = re.search(r"<h1\b[^>]*>(.*?)</h1>", text, re.S | re.I)
+    if not h1 or not html.unescape(re.sub(r"<[^>]+>", "", h1.group(1))).strip():
+        return "原始 HTML 没有非空 <h1>"
+    visible = re.sub(r"<(script|style)\b.*?</\1>", "", text, flags=re.S | re.I)
+    visible = html.unescape(re.sub(r"<[^>]+>", " ", visible)).lower()
+    hits = [p for p in PLACEHOLDER_TEXTS if p in visible]
+    return f"原始 HTML 含占位文字：{', '.join(hits)}" if hits else ""
+
+
 def lookup_json_path(payload: Any, dotted_path: str) -> tuple[bool, Any]:
     current = payload
     for key in dotted_path.split("."):
@@ -96,21 +130,23 @@ def build_checks(args: argparse.Namespace, base_url: str) -> list[tuple[str, Cal
 
     paths = args.path or ["/"]
     for spec in paths:
-        if "::" in spec:
-            path, expected_text = spec.split("::", 1)
-        else:
-            path, expected_text = spec, ""
+        # /path::必须有的文本::!不能有的文本，可写多段
+        path, *needles = spec.split("::")
         full_url = base_url + (path if path.startswith("/") else "/" + path)
 
-        def make_path_check(url: str, needle: str, require_headers: bool) -> Callable[[], str]:
+        def make_path_check(url: str, needles: list[str], require_headers: bool) -> Callable[[], str]:
             def _check() -> str:
                 status, body, headers = http_request(url, headers=ua_headers, timeout=args.timeout)
                 if status != 200:
                     raise AssertionError(f"期望 HTTP 200，实际 {status}")
                 if not body.strip():
                     raise AssertionError("响应正文为空")
-                if needle and needle.encode("utf-8") not in body:
-                    raise AssertionError(f"响应正文中未找到预期文本：{needle}")
+                for needle in needles:
+                    if needle.startswith("!"):
+                        if needle[1:].encode("utf-8") in body:
+                            raise AssertionError(f"响应正文中不应出现：{needle[1:]}")
+                    elif needle and needle.encode("utf-8") not in body:
+                        raise AssertionError(f"响应正文中未找到预期文本：{needle}")
                 if require_headers:
                     missing = [
                         header for header in ("strict-transport-security", "x-content-type-options")
@@ -122,7 +158,35 @@ def build_checks(args: argparse.Namespace, base_url: str) -> list[tuple[str, Cal
 
             return _check
 
-        checks.append((f"path:{path}", make_path_check(full_url, expected_text, args.require_security_headers)))
+        checks.append((f"path:{path}", make_path_check(full_url, needles, args.require_security_headers)))
+
+    if args.sitemap:
+        sm_path = args.sitemap if args.sitemap.startswith("/") else "/" + args.sitemap
+
+        def check_sitemap() -> str:
+            locs = sitemap_locs(base_url + sm_path, ua_headers, args.timeout)
+            if not locs:
+                raise AssertionError("sitemap 没有 <loc> 网址")
+            sample = locs
+            if args.sitemap_limit and len(locs) > args.sitemap_limit:
+                step = len(locs) / args.sitemap_limit
+                sample = [locs[int(i * step)] for i in range(args.sitemap_limit)]
+            problems = []
+            for loc in sample:
+                loc_parts = urllib.parse.urlsplit(loc)
+                if (loc_parts.scheme, loc_parts.netloc) != (parsed.scheme, parsed.netloc):
+                    problems.append(f"{loc}：不在主域 {parsed.scheme}://{parsed.netloc}")
+                    continue
+                status, body, _ = http_request(loc, headers=ua_headers, timeout=args.timeout)
+                issue = f"HTTP {status}" if status != 200 else readable_without_js(body)
+                if issue:
+                    problems.append(f"{loc}：{issue}")
+            if problems:
+                shown = "；".join(problems[:10]) + (f"；另有 {len(problems) - 10} 个" if len(problems) > 10 else "")
+                raise AssertionError(f"{len(problems)}/{len(sample)} 个网址不合格：{shown}")
+            return f"{len(sample)}/{len(locs)} 个网址返回 200，原始 HTML 有正文"
+
+        checks.append((f"sitemap:{sm_path}", check_sitemap))
 
     if args.not_found_path:
         nf_path = args.not_found_path if args.not_found_path.startswith("/") else "/" + args.not_found_path
@@ -227,7 +291,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--base-url", required=True, help="目标站点主地址，例如 https://example.com")
     parser.add_argument("--allow-http", action="store_true", help="允许 http://（仅限本地测试或验证）")
     parser.add_argument("--check-www", action="store_true", help="检查 www 子域是否正确重定向到主域")
-    parser.add_argument("--path", action="append", help="待测路径，可重复；可用 /path::期望文本 断言正文包含")
+    parser.add_argument("--path", action="append", help="待测路径，可重复；/path::期望文本 断言正文包含，/path::!文本 断言不包含，可连写多段")
+    parser.add_argument("--sitemap", nargs="?", const="/sitemap.xml", help="抓 sitemap（默认 /sitemap.xml，支持一层索引）里的网址：都在主域、返回 200、原始 HTML 有非空 <h1> 且无占位文字")
+    parser.add_argument("--sitemap-limit", type=int, default=0, help="网址很多时均匀抽查的个数，0 为全部")
     parser.add_argument("--not-found-path", help="验证不存在路径返回非空 404 页")
     parser.add_argument("--json-check", action="append", help="校验 JSON 接口，格式 /api/health 或 /api/health::key=val")
     parser.add_argument("--mcp-path", help="校验 Streamable HTTP MCP 路径（GET 405 + POST tools/list）")

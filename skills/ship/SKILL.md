@@ -42,6 +42,12 @@ python3 <skill-dir>/scripts/check_dns.py <domain> --pretty
 - **数据状态**：无状态，或含 D1 / R2 / KV / Queues / Durable Objects / 本地主库快照。
 - **暴露受众与仓库形态**：公开 Web 站 / 公开 API·MCP / 私有内部工具；单仓库直连或独立发布仓库。
 
+画像之外再确认三件事：
+
+- **凭据与权限**：按本次启用的步骤列出需要的 Cloudflare 权限（见 [references/security-and-billing.md](references/security-and-billing.md) 第 0 节），运行 `wrangler whoami` 读当前令牌的权限，逐项对照，缺哪项先标出来，并写明这项从控制台补还是请用户建新令牌。不要等到中途被拒才发现。
+- **正文是否不跑 JS 也可读**（公开内容站）：用 `curl` 取首页和一类内容页的原始 HTML，看正文是否在里面。内容只靠 `#` 路由或前端脚本渲染时，搜索引擎和外部抓取器看到的只有外壳；这是公开内容站的上线阻断项，第 5 步必须验收通过。
+- **是否计划挂广告**（联盟广告或 AdSense）：问用户并记下。计划挂时，启用第 4、6 步的变现预留项。
+
 若探测发现**阻断项**（目标目录无生产构建方式、Git 工作区存在影响发布文件的未提交改动、发现疑似硬编码密钥或 `.env` 未被忽略），先停下处理后再推进远端变更。
 
 依据：Twelve-Factor App（代码库、配置、后端服务与构建运行分离）。
@@ -76,7 +82,7 @@ python3 <skill-dir>/scripts/check_dns.py <domain> --pretty
 
 ### 第 4 步：安全与费用防线
 
-读取 [references/security-and-billing.md](references/security-and-billing.md)，按项目画像依次落实四道防线：
+读取 [references/security-and-billing.md](references/security-and-billing.md)，按项目画像依次落实下列防线（第 5 项按需）：
 
 1. **传输与安全响应头**：确认强制 HTTPS、最低 TLS 1.2 / 启用 TLS 1.3、`www` 301 跳转主域（根域站）；在静态资产 `_headers` 或 Worker 响应中配置 HSTS、`X-Content-Type-Options`、`Referrer-Policy` 与 `Content-Security-Policy`（优先脚本哈希，不轻易放宽 `'unsafe-inline'`）。
 2. **费用硬上限与告警**：凡启用 Workers 付费版或按量计费存储（R2/D1 等），上线前在 Cloudflare 账单设置支出硬上限与分级邮件预警。
@@ -84,6 +90,7 @@ python3 <skill-dir>/scripts/check_dns.py <domain> --pretty
 4. **Bot / WAF 与统计策略兼容**：
    - 公开 API / MCP / Webhook 项目，核查 Bot Fight Mode 是否对机房 IP 触发质询（403）；
    - 接入前端访问统计的站点，确认统计脚本域名与上报域名已同步放行到 CSP。
+5. **变现预留（第 1 步记下计划挂广告时才做）**：严格 CSP 会拦掉广告脚本。按广告网络的官方 CSP 说明放行它的域名，初始化代码放进外部脚本文件或用哈希，不为广告直接开 `'unsafe-inline'`；做法见 [references/security-and-billing.md](references/security-and-billing.md) 第 6 节。
 
 本地 `_headers` 与代码级响应头可直接落盘；涉及 Cloudflare 控制台或 API 修改的防线（支出上限、限流、Bot 设置），先列出具体规则与代价，获确认后执行或交由用户按精确路径操作并复核。
 
@@ -109,6 +116,7 @@ python3 <skill-dir>/scripts/smoke_check.py \
 
 - 动态接口 / MCP：加 `--json-check` 或 `--mcp-path`，必要时用 `wrangler tail` 核对真实请求 `outcome` 与 CPU 耗时，排除 `exceededCpu`。
 - 公开 Web 页面：在桌面与手机视口检查首屏、深链刷新、浏览器后退与控制台报错（已知的 Cloudflare 免费版自动注入 JS 检测被严格 CSP 拦截不影响功能，不为此放宽 CSP）。
+- **公开内容站：正文不跑 JS 也可读（阻断项）**。脚本只取原始 HTML，不执行 JS，正好模拟外部抓取器。每类内容页用一条 `--path` 断言正文：`--path '/<内容页>::<正文里的一句>::!正在加载'`（`::!文本` 表示不能出现）。再加 `--sitemap`：抓 sitemap 里的全部网址，逐个要求在主域上、返回 200、原始 HTML 有非空 `<h1>`、没有“正在加载”“需要启用 JavaScript”等占位文字；网址上万时加 `--sitemap-limit 200` 均匀抽查。任何一个不合格都不进第 6 步。
 - 内部路径保护：确认不存在构建配置、备份、源码或调试路径泄露（应返回 404）。
 - **回退就绪确认**：记录当前（及上一）部署版本 ID 与回退命令（`wrangler rollback`），确保随时可切回。
 
@@ -122,7 +130,7 @@ python3 <skill-dir>/scripts/smoke_check.py \
 先判断项目是否面向公网搜索索引：
 
 - **非公开站、内部工具、纯 API / MCP**：显式跳过 SEO 与收录提交，确认响应或 `robots.txt` 禁止索引（`noindex`），并确认预览域名关闭或带 `noindex`。
-- **公开 Web 站点**：读取 [references/monitoring-and-seo.md](references/monitoring-and-seo.md)，核对 `robots.txt`、`sitemap.xml`、`canonical`、标题/描述/OG 分享图、隐私说明与轻量访问统计；**确认第 5 步外网验收通过后**，再引导或执行 Google Search Console、Bing Webmaster Tools 或 IndexNow 提交。
+- **公开 Web 站点**：读取 [references/monitoring-and-seo.md](references/monitoring-and-seo.md)，核对 `robots.txt`、`sitemap.xml`、`canonical`、标题/描述/OG 分享图、隐私说明与轻量访问统计；**确认第 5 步外网验收通过后**，再引导或执行 Google Search Console、Bing Webmaster Tools 或 IndexNow 提交。收录细则：sitemap 列出**全部**可收录的内容网址，不列 noindex、跳转和 404 页；撤下已收录的页面用 `noindex` 并保持可抓取，不用 `robots.txt` 的 `Disallow`（禁抓后搜索引擎读不到 `noindex`，网址退不出索引）；提交后在 GSC 给重点网址“请求编入索引”（每个资源每天约 10 次）；记下“已编入索引”页数作为基线，写明数据日期。计划挂广告时，同时在站点根目录放 `ads.txt`（见 [references/security-and-billing.md](references/security-and-billing.md) 第 6 节）。
 
 依据：IETF RFC 9309（Robots 协议）与 RFC 6596（规范链接标准）。
 边界：提交 sitemap 或 IndexNow 收到 200/202 仅代表通知送达，不保证收录；无预渲染的纯客户端页面可能无法被完整索引。

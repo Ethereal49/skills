@@ -19,6 +19,11 @@
    - **Google Search Console**：通过 Cloudflare DNS TXT 验证域名所有权并提交 `sitemap.xml`。
    - **Bing Webmaster Tools**：验证域名并提交 `sitemap.xml`。
    - **IndexNow（可选，适合高频更新的内容站）**：生成 32 位十六进制公开密钥文件部署在 `https://<domain>/<key>.txt`，每次上线且核验密钥文件返回 200 后，增量提交变动的 URL 到 `https://api.indexnow.org/indexnow`（返回 200/202 仅代表接收，不代表已收录）。
+4. **收录细则（公开内容站）**：
+   - `sitemap.xml` 列出**全部**可收录的内容网址（每个内容单元一个真实网址，不用 `#` 片段），不列 noindex、跳转和 404 页。第 5 步的 `smoke_check.py --sitemap` 会逐个核对。
+   - 撤下已收录的页面：返回 `noindex`（`<meta name="robots">` 或 `X-Robots-Tag`）并保持可抓取，等它退出索引后再从 sitemap 去掉。不要用 `robots.txt` 的 `Disallow` 撤页：禁抓后搜索引擎读不到 `noindex`，网址会留在索引里。
+   - 提交 sitemap 后，在 GSC 用「网址检查 → 请求编入索引」提交首页和最重要的几个内容页。每个资源每天约 10 次配额，超出后次日再提交。
+   - 记下基线：GSC「网页 → 已编入索引」的页数，写明报告的数据日期（这个报告常滞后几天），作为之后比较的起点。
 
 ## 2. 轻量访问统计
 
