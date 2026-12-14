@@ -40,10 +40,14 @@ description: 多模型协作写代码的流程。任一助手（Claude Code、Co
 | 工具 | 只读 | 完全访问 |
 |---|---|---|
 | Codex | `codex -s read-only -a never -m <模型> -c model_reasoning_effort=<effort>` | `codex --dangerously-bypass-approvals-and-sandbox -m <模型> -c model_reasoning_effort=<effort>` |
-| agy | `agy --model <模型> --mode plan --sandbox --add-dir <仓库>-wt` | `agy --model <模型> --mode accept-edits --dangerously-skip-permissions --add-dir <仓库>-wt` |
+| agy | `agy --model <模型> --mode plan --sandbox --settings <技能目录>/agy-readonly.json --add-dir <仓库>-wt` | `agy --model <模型> --mode accept-edits --dangerously-skip-permissions --add-dir <仓库>-wt` |
 | Claude Code | `claude --model <模型> --effort <effort> --permission-mode plan --add-dir <仓库>-wt` | `claude --model <模型> --effort <effort> --dangerously-skip-permissions --add-dir <仓库>-wt` |
 
 - 只读命令不跳过许可。代理要求许可时，hc 发 `blocked` 通知。处理方法见“hc 操作方法”第 3 条。
+- 例外：agy 只读时用 `--settings` 读入本技能目录中的 `agy-readonly.json`。清单中的查看类命令（`ls`、`cat`、`grep`、`sed -n`、`git log`、`git diff` 等）不再询问，清单外的命令仍然询问。`--settings` 只对这次会话有效，不写入 agy 的全局设置。
+  - 放行按命令开头逐词匹配，所以 `cat a > b` 这种重定向也会放行。写入仍由 plan 模式和 `--sandbox` 挡住，并由 `mmw-check.py verify` 查出。清单中不放 `find`、`python3`、`awk` 等能写文件的命令。
+  - Codex（`-a never`）和 Claude Code（plan 模式）运行查看类命令时本来就不询问，不需要清单。
+  - 2026-12-14 实测（agy 1.5.30、Claude Code 2.1.332）：agy 加清单后，`ls -la`、`ls -la && wc -l a.txt`、`cat a.txt | head -1` 都没有询问；`ls && touch b.txt` 仍被 plan 模式拒绝，没有写入。Claude Code plan 模式运行 `ls -la`、`ls -la && wc -l a.txt`、`cat a.txt | head -1`、`git log` 也没有询问。改清单后用同样的方法再测一次。
 - Codex 只读模式下，命令在只读沙箱中运行，不提问。写入会失败，失败结果返回给模型。Codex 在只读沙箱中可以读工作区外的文件，所以不加 `--add-dir`（Codex 的 `--add-dir` 表示额外的可写目录）。
 - agy 的模型名以 `-high` 等结尾时，名字已经包含推理强度，不再加 `--effort`。否则加 `--effort <effort>`。
 - `--add-dir <仓库>-wt` 让 agy 和 Claude Code 能读工作区外的 plan.md 和任务说明。不加时，每读一个这样的文件都会要求许可。
