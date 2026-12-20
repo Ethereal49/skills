@@ -1,6 +1,6 @@
 ---
 name: multi-model-workflow
-description: 多模型协作写代码的流程。任一助手（Claude Code、Codex、agy）都可以做协调者。开始前和用户确认每个角色的模型、effort 和替补，确认前不开始。一个模型定方案，协调者评估；后端和前端实现者各自在 worktree 中写；另一个模型检查整体改动；协调者收尾。只读角色只给只读权限，读写角色给完全访问。新功能、跨前后端的修复、重构等非简单代码改动开始前使用。单个文件内的小改、文档、配置、调查和问答不用。所有代理都通过 herdr（hc）通信。
+description: 多模型协作写代码的流程。任一助手（Claude Code、Codex、agy）都可以做协调者。开始前和用户确认分工方式以及每个角色的模型、effort/thinking 和替补，确认前不开始。一个模型定方案，协调者评估；按任务形状单人做完、按功能切片或按前后端拆开在 worktree 中实现，后端相关功能由协调者评估复杂度，简单交给 pi，复杂交给 Codex；独立新开的检查者检查整体改动；协调者收尾。只读角色只给只读权限，读写角色给完全访问。新功能、跨模块或前后端修复、重构等非简单代码改动开始前使用。单个文件内的小改、文档、配置、调查和问答不用。所有代理都通过 herdr（hc）通信。
 ---
 
 # 多模型协作流程
@@ -10,30 +10,54 @@ description: 多模型协作写代码的流程。任一助手（Claude Code、Co
   1. 协调者可以是任一助手，不只是 Claude。
   2. 只读角色只给只读权限，读写角色给完全访问。这条取代 2026-12-09 的“所有代理都以完全访问权限运行”。
   3. 开始前必须和用户确认每个角色的模型、effort 和不可用时的替补。确认前不开始。
+- 2026-12-20：用户改了三点。
+  1. 不再把所有任务都硬拆成“后端 + 前端”。前后端只作默认模型偏好，协调者按任务形状选单人做完、按功能切片，或按前后端拆。
+  2. 后端相关功能由协调者评估复杂度：简单交给 `pi`（用其配置中的默认模型和 thinking），复杂交给 Codex。
+  3. 检查者可以用独立新开的 Codex 终端，只要不复用实现者刚做过的上下文。
 
 ## 什么时候用
 
 - **用：** 改动涉及多个文件或模块，或者同时涉及后端和前端，或者需要设计判断。
 - **不用：** 单个文件内的小改（大约 50 行以内）、文档、配置、调查、问答。这些由协调者直接做。
 
-## 角色
+## 分工方式与角色
 
 协调者是运行本流程的助手（Claude Code、Codex 或 agy）。下文的“协调者”都指它。协调者负责第 0、2、5 步，以及每一步结束后的核对。
+
+### 分工方式（按任务形状选）
+
+“后端 / 前端”是默认模型偏好，不是必须套用的拆分模板。协调者在第 0 步提议一种分工方式，在第 2 步按方案复核：
+
+| 任务形状 | 分工方式 | 实现者数量 | 说明 |
+|---|---|---|---|
+| 纯后端、纯前端，或前后端强耦合且改动集中 | 单人做完 | 1 个 | 不拆两个 worktree。UI 重用 agy；简单后端用 `pi`；复杂后端用 Codex |
+| 多个互不依赖的功能或页面 | 按功能切片 | 2 个或以上并行 | 各自完成自己的逻辑、UI 和测试（如 `slice-a` / `slice-b`） |
+| 前后端目录分离、契约已定且互不阻塞 | 按前后端拆 | 2 个并行 | 后端（`backend`）和前端（`frontend`）同时按接口约定写 |
+
+- 共享契约、类型定义和测试跟着对应改动归属走，不要为了一行类型定义让两边串行等待。
+
+### 角色与默认执行者
 
 | 阶段 | 角色 | 默认执行者 | 默认替补 | 权限 | 写入范围 |
 |---|---|---|---|---|---|
 | 0 确认模型 | 协调者 | | | | |
 | 1 定方案 | 方案者 | agy `gemini-4-neon-high` | 协调者自己写 | 只读 | 不写文件 |
 | 2 评估方案 | 协调者 | | | | |
-| 3a 后端与复杂逻辑 | 后端实现者 | Codex，配置中的模型，effort `high` | Claude Code `opus`，effort `high` | 完全访问 | 只写自己的 worktree |
+| 3a-简 简单后端与逻辑 | 后端实现者（简单） | pi，配置中的模型和 thinking | Codex，配置中的模型，effort `high` | 完全访问 | 只写自己的 worktree |
+| 3a-复 复杂后端与逻辑 | 后端实现者（复杂） | Codex，配置中的模型，effort `high` | Claude Code `opus`，effort `high` | 完全访问 | 只写自己的 worktree |
 | 3b 前端 | 前端实现者 | agy `gemini-4-neon-high` | 协调者自己写 | 完全访问 | 只写自己的 worktree |
-| 4 整体检查 | 检查者 | Codex，配置中的模型，effort `high` | Claude Code `opus`，effort `high` | 只读 | 不写文件 |
+| 4 整体检查 | 检查者 | 独立新开的 Codex，配置中的模型，effort `high` | Claude Code `opus`，effort `high` | 只读 | 不写文件 |
 | 5 收尾 | 协调者 | | | | |
 
 - 默认执行者和默认替补只是提议。实际用哪个，在第 0 步由用户确认。
-- “配置中的模型”指 `~/.codex/config.toml` 中 `model` 的值。提议时写出具体名字。
-- 后端指数据、脚本、服务、API 和构建流程。前端指页面、样式和交互。一个文件分不清属于哪边时，算后端。
-- 检查自己写的代码有盲点。检查者和某个实现者是同一个模型时，协调者在第 5 步自己再读一遍那部分改动。协调者也是这个模型时（例如 Codex 协调、写后端、又做检查），在第 0 步告诉用户，并建议换一个检查者。
+- Codex 的“配置中的模型”指 `~/.codex/config.toml` 中 `model` 的值。提议时写出具体名字。
+- pi 的“配置中的模型和 thinking”指 `~/.pi/agent/settings.json` 中的 `defaultProvider`、`defaultModel`、`defaultThinkingLevel`。提议时写出具体值（如 `magpie/group/glm-5.4:max`）。
+- 后端指数据、脚本、服务、API 和构建流程。前端指页面、样式和交互。一个文件分不清属于哪边时，按改动重心归属；仍分不清算后端。
+- **后端复杂度判断（协调者负责）：**
+  - **简单（交给 pi）：** 规则清楚、改动集中在少量文件、不新增或修改鉴权/金额/并发/状态机/数据迁移/复杂算法/跨服务契约，且能用测试直接验证。
+  - **复杂（交给 Codex）：** 涉及数据正确性、鉴权、金额、并发、状态机、数据迁移、复杂算法、跨多模块状态同步，或高风险线上路径。拿不准时按复杂算。
+  - 执行中发现实际比预想复杂，或 `pi` 按“失败处理”仍失败时，改用已确认的替补 Codex 继续，并在报告中说明原因。
+- 检查者必须**独立新开终端**，不得复用实现者的会话或上下文。使用独立 Codex 做检查者没问题；如果检查者和某个实现者是同一个模型，在报告中标明，协调者在第 5 步按需再读一遍高风险改动。
 
 ## 启动命令
 
@@ -42,11 +66,16 @@ description: 多模型协作写代码的流程。任一助手（Claude Code、Co
 | Codex | `codex -s read-only -a never -m <模型> -c model_reasoning_effort=<effort>` | `codex --dangerously-bypass-approvals-and-sandbox -m <模型> -c model_reasoning_effort=<effort>` |
 | agy | `agy --model <模型> --mode plan --sandbox --settings <技能目录>/agy-readonly.json --add-dir <仓库>-wt` | `agy --model <模型> --mode accept-edits --dangerously-skip-permissions --add-dir <仓库>-wt` |
 | Claude Code | `claude --model <模型> --effort <effort> --permission-mode plan --add-dir <仓库>-wt` | `claude --model <模型> --effort <effort> --dangerously-skip-permissions --add-dir <仓库>-wt` |
+| pi | 暂不默认用于只读角色（未实测只读限制） | `pi`（用默认配置）或 `pi --model <provider/model> --thinking <level>` |
+
+- pi 默认启用 `read`、`bash`、`edit`、`write` 工具，不需要跳过许可的参数。固定本次模型和思考等级时显式传 `--model` 和 `--thinking`；传 `--thinking` 前先核对 `~/.pi/agent/models.json` 中该模型的 `thinkingLevelMap`（例如 `group/glm-5.4` 和 `group/deepseek-v4.1-flash` 只支持 `low`/`high`/`max`，不支持 `medium`）。
+- 2026-12-20 实测（`pi 1.10.0`）：在空目录直接运行 `pi`，无信任提问，进入 `idle (turn 0)`，底部状态栏显示 `group/glm-5.4:max`（读取 `~/.pi/agent/settings.json`）；刚启动时 `hc read <名字> --lines 0` 可能为空，用 `--lines 30` 可读到画面；`hc send` 后状态变为 `working`，完成后 `hc wait` 返回 `done`。在默认加载扩展与 MCP 且 `thinking=max` 时，一条极简回复耗时约 3 分钟（60 秒 wait 超时后继续等了 124 秒返回 `done`），不要用短超时误判卡死。`pi` 的只读模式与 `pi` 内调用 `hc send` 未实测。
 
 - 只读命令不跳过许可。代理要求许可时，hc 发 `blocked` 通知。处理方法见“hc 操作方法”第 3 条。
 - 例外：agy 只读时用 `--settings` 读入本技能目录中的 `agy-readonly.json`。清单中的查看类命令（`ls`、`cat`、`grep`、`sed -n`、`git log`、`git diff` 等）不再询问，清单外的命令仍然询问。`--settings` 只对这次会话有效，不写入 agy 的全局设置。
   - 放行按命令开头逐词匹配，所以 `cat a > b` 这种重定向也会放行。写入仍由 plan 模式和 `--sandbox` 挡住，并由 `mmw-check.py verify` 查出。清单中不放 `find`、`python3`、`awk` 等能写文件的命令。
   - Codex（`-a never`）和 Claude Code（plan 模式）运行查看类命令时本来就不询问，不需要清单。
+  - 不把 `git -C` 加进清单：按开头匹配时，`git -C <路径> commit` 这类写操作也会放行。在 worktree 中审查时，改动由协调者写成 diff 文件交给检查者，见第 4 步。
   - 2026-12-14 实测（agy 1.5.30、Claude Code 2.1.332）：agy 加清单后，`ls -la`、`ls -la && wc -l a.txt`、`cat a.txt | head -1` 都没有询问；`ls && touch b.txt` 仍被 plan 模式拒绝，没有写入。Claude Code plan 模式运行 `ls -la`、`ls -la && wc -l a.txt`、`cat a.txt | head -1`、`git log` 也没有询问。改清单后用同样的方法再测一次。
 - Codex 只读模式下，命令在只读沙箱中运行，不提问。写入会失败，失败结果返回给模型。Codex 在只读沙箱中可以读工作区外的文件，所以不加 `--add-dir`（Codex 的 `--add-dir` 表示额外的可写目录）。
 - agy 的模型名以 `-high` 等结尾时，名字已经包含推理强度，不再加 `--effort`。否则加 `--effort <effort>`。
@@ -60,10 +89,10 @@ description: 多模型协作写代码的流程。任一助手（Claude Code、Co
 
 确认前只做三件事：读需求和相关文件；查额度（见“额度”）；写提议。不给代理发任务，不建 worktree，不改文件。查 Codex 额度要开一个 Codex 终端运行 `/status`，这是唯一的例外：只查额度，不发任务，查完结束它。
 
-1. **写提议。** 每个角色一行：角色、执行者（工具和具体模型名）、effort、权限、不可用时的替补。
-   - 模型名从工具读：Codex 读 `~/.codex/config.toml`；agy 运行 `agy models`；Claude Code 用 `opus`、`sonnet` 等别名或完整模型 ID。
+1. **写提议。** 先写明拟采用的分工方式（单人做完 / 按功能切片 / 按前后端拆）及理由；涉及后端时，写明复杂度判断（简单 / 复杂）及理由。再每个角色一行：角色、执行者（工具和具体模型名）、effort/thinking、权限、不可用时的替补。
+   - 模型名从工具读：Codex 读 `~/.codex/config.toml`；pi 读 `~/.pi/agent/settings.json` 并用 `pi --list-models` 核对；agy 运行 `agy models`；Claude Code 用 `opus`、`sonnet` 等别名或完整模型 ID。
    - 额度不足的工具，直接在提议中换成替补，并写明原因。
-   - 检查者和实现者是同一个模型时，在提议中写明。
+   - 检查者必须是独立新开的终端，不得复用实现者的会话或上下文。检查者和实现者是同一个模型时，在提议中注明。
 2. **问用户。** 协调者有提问工具时用它（例如 Claude Code 的 AskUserQuestion）。没有时，在对话中列出提议，然后停下来等回答。
 3. **等确认。** 用户明确确认后，才进入第 1 步。用户改了哪一项，按改后的执行。确认只适用于本次任务。
 
@@ -96,6 +125,7 @@ description: 多模型协作写代码的流程。任一助手（Claude Code、Co
      - Codex：看底部状态栏（例如 `GPT-6.3-Astra high`）。刚启动时状态栏可能先显示 `default`，稍后才变成实际值，所以以 `/status` 的 `Model:` 一行为准（2026-12-11 实测）。
      - agy：看底部状态栏（例如 `plan · Claude Sonnet 5.5 · low`）。
      - Claude Code：看启动屏幕上的模型行（例如 `Sonnet 5.5 with low effort`）。
+     - pi：看底部状态栏（例如 `group/glm-5.4:max`）；刚启动 `hc read --lines 0` 为空时改用 `--lines 30`。
      - 不一致时，结束终端，修正启动命令后再启动一次。仍不一致，按“不可用”处理。
    - **斜杠命令要用 `hc keys` 输入：** `hc send` 会把文字包成 `<hc from="…">…</hc>`，斜杠命令会被当作普通消息发给模型。逐个字符输入，例如 `hc keys <名字> / s t a t u s`，等约 1 秒，再 `hc keys <名字> enter`。补全菜单还开着时，第一次 `enter` 只选中补全项，要再按一次；用 `hc read` 确认面板已经打开。看完用 `hc keys <名字> esc` 关闭面板，并确认输入框是空的。
 3. **发送任务，然后等结果：** `hc send <名字> "<任务说明>"`。发送后不要盯进度：不要反复 `hc wait`、`hc read` 或 `sleep` 查看动态。
@@ -121,7 +151,7 @@ description: 多模型协作写代码的流程。任一助手（Claude Code、Co
 4. **取结果：** `hc wait` 返回 `done`（或收到完全访问角色用 `hc send` 发来的消息）后，运行 `hc read <名字> --lines 200`。长输出可能滚出终端，关键结论要自己再核对一遍。
 5. **结束：** `hc kill <名字>`、`hc wait <名字> --timeout 15`、`hc rm <名字>`。
 
-- 不要用 `agy -p`、`codex exec`、`claude -p` 等一次性模式。
+- 不要用 `agy -p`、`codex exec`、`claude -p`、`pi -p` 等一次性模式。
 - 不要把任务写在启动命令里。那样 hc 不知道有任务，wait 会立即返回。
 
 ### 失败处理
@@ -179,8 +209,8 @@ description: 多模型协作写代码的流程。任一助手（Claude Code、Co
 - 任务说明包含：用户目标的原文和为什么；不要动的；用户已排除的做法；相关文件路径；项目规则文件（例如 AGENTS.md）。要求方案按下面的格式写，每项都写，没有内容写“无”：
   1. 目标复述，以及不做的事。
   2. 数据形状和接口约定：后端交给前端的数据结构、字段、类型、函数签名或文件格式。
-  3. 文件归属表：每个要改的文件属于后端或前端，没有文件同时属于两边。
-  4. 步骤和顺序：前端是否依赖后端的输出。
+  3. 文件归属表：每个要改的文件属于哪一个实现者（单人 / 功能切片 A / 功能切片 B / 后端 / 前端），共享类型和测试跟对应改动归属走，没有文件同时属于两边。
+  4. 步骤和顺序：各实现者之间是否有依赖。
   5. 验证方法：哪些测试、命令或页面检查能证明完成。
   6. 风险：每条写清怎么发生。
   7. 要用户决定的：问题、可选做法、推荐哪个。
@@ -197,6 +227,8 @@ description: 多模型协作写代码的流程。任一助手（Claude Code、Co
 - 方案中标为“推测”的关键依据，回代码核实。
 - 逐项检查：
   - 只做用户要的事，没有多余功能。
+  - 分工方式是否贴合任务耦合度（避免把强耦合或单侧改动硬拆成双 worktree）。
+  - 涉及后端时，复杂度判断是否需要调整（简单 / 复杂）；需要从 `pi` 升到 Codex 但未预先确认时，先按第 0 步规则处理。
   - 接口约定具体到字段和类型。
   - 文件归属没有重叠。
   - 验证方法检查真实行为，不只是“能编译”。
@@ -207,16 +239,17 @@ description: 多模型协作写代码的流程。任一助手（Claude Code、Co
 
 ### 3. 实现
 
-- 每个实现者有自己的 git worktree 和分支，互不写同一个文件：
-  - `git worktree add -b <任务>-backend <仓库>-wt/backend`
-  - `git worktree add -b <任务>-frontend <仓库>-wt/frontend`
+- 每个实现者有自己的 git worktree 和分支，互不写同一个文件（按分工方式建 1 个或多个）：
+  - 单人做完：`git worktree add -b <任务>-impl <仓库>-wt/impl`
+  - 按功能切片：`git worktree add -b <任务>-slice-a <仓库>-wt/slice-a`、`git worktree add -b <任务>-slice-b <仓库>-wt/slice-b`
+  - 按前后端拆：`git worktree add -b <任务>-backend <仓库>-wt/backend`、`git worktree add -b <任务>-frontend <仓库>-wt/frontend`
   - `<仓库>-wt` 是仓库旁边的目录。路径固定不变，agy 对同一路径只问一次信任。一次只进行一个任务。
-- 前端依赖后端的输出时，先做后端。协调者把后端分支合并进前端 worktree，然后再做快照、启动前端。没有依赖时，两边按接口约定同时做。
+- 有依赖时（例如前端依赖后端的输出），先做被依赖的一侧。协调者把该分支合并进后续 worktree，然后再做快照、启动后续实现者。没有依赖时，各实现者按接口约定同时做。
 - 用完全访问命令启动。
 - 派发前：
-  1. 把该角色的文件清单写进 `<仓库>-wt/.mmw/<backend|frontend>.allow`。
-  2. 运行 `snap <worktree> <仓库>-wt/.mmw/<backend|frontend>.json --require-clean`。
-- 任务说明附上 plan.md 的路径和该角色的文件清单。要求：只改清单内的文件；运行方案中的验证命令；不要提交。交回格式：
+  1. 把该角色的文件清单写进 `<仓库>-wt/.mmw/<角色>.allow`（如 `impl.allow`、`slice-a.allow`、`backend.allow`、`frontend.allow`）。
+  2. 运行 `snap <worktree> <仓库>-wt/.mmw/<角色>.json --require-clean`。
+- 任务说明附上 plan.md 的路径和该角色的文件清单。要求：只改清单内的文件；运行方案中的验证命令；不要提交。简单后端交给 `pi` 时，加一句：发现改动比方案预期复杂（涉及鉴权、金额、并发、状态机、迁移或跨多模块同步）时，先停下来说明，由协调者改派 Codex。交回格式：
   ```
   结果：完成 / 部分完成 / 没做成
   改动：每个文件一行，写改了什么
@@ -227,18 +260,20 @@ description: 多模型协作写代码的流程。任一助手（Claude Code、Co
   第一行必须是“结果”。每项都写，没有内容写“无”。没有运行的验证写“没运行”和原因，不得写成通过。
 - 实现者不提交，因为协调者要先核对改动范围再提交。
 - 完成后：
-  1. 运行 `verify <worktree> <仓库>-wt/.mmw/<backend|frontend>.json --allow <仓库>-wt/.mmw/<backend|frontend>.allow`。
+  1. 运行 `verify <worktree> <仓库>-wt/.mmw/<角色>.json --allow <仓库>-wt/.mmw/<角色>.allow`。
   2. 退出码 3：不接受。先要实现者说明原因，再由协调者决定保留还是撤回。
   3. 退出码 0：读 `git -C <worktree> diff` 和脚本列出的新建文件。自己重跑交回中“验证”一项的关键命令。然后在该分支提交。
 
 ### 4. 检查者检查整体改动
 
-- 协调者建立集成分支和集成 worktree：`git worktree add -b <任务>-integration <仓库>-wt/integration <基线>`。合并两个实现分支，解决冲突，运行项目检查。
-- 用只读命令启动，cwd 是集成 worktree。派发前：`snap <集成 worktree> <仓库>-wt/.mmw/review.json`。
-- 任务说明给出：plan.md 路径（包括“已排除的做法”）；基线分支；`git diff <基线>...HEAD`；项目检查的结果。写明下面的规则：
+- 协调者建立集成分支和集成 worktree：`git worktree add -b <任务>-integration <仓库>-wt/integration <基线>`。合并全部实现分支（单人任务合并 1 个），解决冲突，运行项目检查。
+- 独立新开检查者终端（不复用任何实现者的会话或上下文），用只读命令启动，cwd 是集成 worktree。派发前：
+  1. `snap <集成 worktree> <仓库>-wt/.mmw/review.json`。
+  2. 把改动写成文件：`git -C <集成 worktree> diff <基线>...HEAD > <仓库>-wt/.mmw/review.diff`，`git -C <集成 worktree> diff --stat <基线>...HEAD > <仓库>-wt/.mmw/review.stat`。检查者读这两个文件，不运行 git。原因：worktree 中的 `.git` 是指向主仓库 `.git/worktrees/…` 的文件，在只读 agy 的工作区之外，沙箱不让 git 读，批准了也执行失败；`git -C <路径> diff` 的开头是 `git -C`，也不在放行清单里，每条都要批准（2026-12-18 实际出过这个错）。
+- 任务说明给出：plan.md 路径（包括“已排除的做法”）；基线分支；`.mmw/review.diff` 和 `.mmw/review.stat` 的路径；项目检查的结果。写明下面的规则：
   - 你只列问题，不决定能不能合并。改不改由协调者决定。
   - 只审这次改动。报问题前，先查调用方、项目已有的设计决定、文档和已有的检查。不把已有的设计报成新问题。
-  - 可以用查看类命令（`cat`、`grep`、`git log`、`git diff`）。不运行项目的代码、脚本和测试，这些由协调者运行。
+  - 改动读 `.mmw/review.diff`，不运行 git 命令。可以用查看类命令（`cat`、`grep`、`sed -n`）读 diff 和源文件。不运行项目的代码、脚本和测试，这些由协调者运行。
   - 说不出怎么发生的问题，不报。不报代码风格。
   - 同一个原因引出的问题合成一条，列出所有同类位置，级别按其中最重的算。
   - 测试只看它是否真的测了它声称测的东西。
@@ -257,9 +292,9 @@ description: 多模型协作写代码的流程。任一助手（Claude Code、Co
     ```
 - 完成后：先运行 `verify <集成 worktree> <仓库>-wt/.mmw/review.json`，再合并任何修改。先合并再 verify，协调者自己的合并提交也会被报成越界，和检查者的改动混在一起（2026-12-11 实际出过这个错）。复核结束前不结束检查者终端。
 - 协调者逐条核实，每条标为“已核实”“未核实”或“已否决”。真实问题交回原作者修改：新开一个终端，附上原任务说明、问题清单和分支名。修改也按第 3 步做快照和核对。小问题由协调者自己改。
-- **复核：** 修改合并进集成分支后，重新 `snap`，在同一个检查者终端发送复核说明：
+- **复核：** 修改合并进集成分支后，重新 `snap`，重写 `.mmw/review.diff`，再把本轮修改写成 `.mmw/review-fix.diff`（`git -C <集成 worktree> diff <合并修改前的集成 HEAD>..HEAD`），实现者的逐条处理写成 `.mmw/fix-response.md`。在同一个检查者终端发送复核说明，说明中给出这三个文件的路径：
   ```
-  对方已逐条写了处理并改了代码。写明不改和理由的问题已结案，不要再提。
+  对方已逐条写了处理并改了代码，处理说明在 <fix-response.md 路径>，本轮修改在 <review-fix.diff 路径>，全部改动在 <review.diff 路径>。不运行 git。写明不改和理由的问题已结案，不要再提。
   只看三点：已修的是否修对、修全；修法是否带来新的高、中问题；和修法无关的新增改动是否有高、中问题。
   不翻上一轮没报的旧代码，不报低风险。格式同上；没修好的写原编号。
   ```
@@ -267,12 +302,13 @@ description: 多模型协作写代码的流程。任一助手（Claude Code、Co
 
 ### 5. 协调者收尾
 
-- 独立读一遍检查者自己写的那部分改动（默认分工中是 Codex 写的后端）。
+- 如果检查者和某个实现者同模型，按需独立复读高风险改动。
 - 运行项目检查：按项目规则文件（例如 AGENTS.md）运行测试和检查；界面改动用项目的验证方法（例如项目自带的验证 skill）。
 - 合并到目标分支，按项目约定提交；项目约定提交后推送的，再推送。部署仍要用户确认。
 - 删除 worktree（`git worktree remove`）、实现分支和集成分支，删除 `<仓库>-wt/.mmw/`。结束所有 hc 终端，用 `hc ls` 确认没有剩余。
 - 报告：
-  - 每个角色由哪个模型和 effort 完成；是否换了替补，原因是什么。
+  - 分工方式（单人 / 按功能切片 / 按前后端拆）及理由；涉及后端时写明复杂度判断。
+  - 每个角色由哪个模型和 effort/thinking 完成；是否换了替补（包括是否从 `pi` 升级到 Codex），原因是什么。
   - 协调者否决或修改了什么；草稿和方案的主要差异（跳过草稿时写明）。
   - 检查者提出的每个问题，标明“已核实”“未核实”或“已否决”，以及处理结果。
   - 每次 `verify` 的结果。
@@ -285,4 +321,5 @@ description: 多模型协作写代码的流程。任一助手（Claude Code、Co
 - Gemini：运行 `agy usage`。它报告“Please sign in”时，先在 hc 终端启动一次 agy（会自动登录），再查。
 - Codex：没有查额度的子命令。开一个 Codex 终端（不带任务），用 `hc keys` 输入 `/status`，看 `Weekly limit` 一行，然后结束这个终端。
 - Claude Code：在 Claude Code 终端中用 `/usage` 查看。
+- pi：当前走 `magpie` 路由组，没有统一的 `/usage` 子命令；订阅类账号可用 `magpie accounts` 查看，其他按 `magpie` 面板或实际调用报错判断。
 - 额度不足时告诉用户，在提议中换成替补。
