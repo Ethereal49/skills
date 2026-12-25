@@ -15,6 +15,7 @@ description: 多模型协作写代码的流程。任一助手（Claude Code、Co
   2. 后端相关功能由协调者评估复杂度：简单交给 `pi`（用其配置中的默认模型和 thinking），复杂交给 Codex。
   3. 检查者默认改为独立新开的 Claude Code `opus`（effort `high`），替补为独立新开的 Codex（配置中的模型，effort `high`）；两者都不得复用实现者刚做过的上下文。
   4. 除前端外，小改动（单个文件内约 50 行以内的非前端代码或简单配置）也交给 `pi` 做，不走完整多角色流程；前端小改动、文档、调查、问答由协调者直接做。
+- 2026-12-25：用户同意只读 agy 改用 `proceed-in-sandbox`：沙箱内的命令不再询问，写入仍由沙箱挡住。
 
 ## 什么时候用
 
@@ -74,11 +75,12 @@ description: 多模型协作写代码的流程。任一助手（Claude Code、Co
 - 2026-12-20 实测（`pi 1.10.0`）：在空目录直接运行 `pi`，无信任提问，进入 `idle (turn 0)`，底部状态栏显示 `group/glm-5.4:max`（读取 `~/.pi/agent/settings.json`）；刚启动时 `hc read <名字> --lines 0` 可能为空，用 `--lines 30` 可读到画面；`hc send` 后状态变为 `working`，完成后 `hc wait` 返回 `done`。在默认加载扩展与 MCP 且 `thinking=max` 时，一条极简回复耗时约 3 分钟（60 秒 wait 超时后继续等了 124 秒返回 `done`），不要用短超时误判卡死。`pi` 的只读模式与 `pi` 内调用 `hc send` 未实测。
 
 - 只读命令不跳过许可。代理要求许可时，hc 发 `blocked` 通知。处理方法见“hc 操作方法”第 3 条。
-- 例外：agy 只读时用 `--settings` 读入本技能目录中的 `agy-readonly.json`。清单中的查看类命令（`ls`、`cat`、`grep`、`sed -n`、`git log`、`git diff` 等）不再询问，清单外的命令仍然询问。`--settings` 只对这次会话有效，不写入 agy 的全局设置。
-  - 放行按命令开头逐词匹配，所以 `cat a > b` 这种重定向也会放行。写入仍由 plan 模式和 `--sandbox` 挡住，并由 `mmw-check.py verify` 查出。清单中不放 `find`、`python3`、`awk` 等能写文件的命令。
-  - Codex（`-a never`）和 Claude Code（plan 模式）运行查看类命令时本来就不询问，不需要清单。
-  - 不把 `git -C` 加进清单：按开头匹配时，`git -C <路径> commit` 这类写操作也会放行。在 worktree 中审查时，改动由协调者写成 diff 文件交给检查者，见第 4 步。
-  - 2026-12-14 实测（agy 1.5.30、Claude Code 2.1.332）：agy 加清单后，`ls -la`、`ls -la && wc -l a.txt`、`cat a.txt | head -1` 都没有询问；`ls && touch b.txt` 仍被 plan 模式拒绝，没有写入。Claude Code plan 模式运行 `ls -la`、`ls -la && wc -l a.txt`、`cat a.txt | head -1`、`git log` 也没有询问。改清单后用同样的方法再测一次。
+- agy 只读时用 `--settings` 读入本技能目录中的 `agy-readonly.json`，并且和 `--sandbox` 一起用。它把 `toolPermission` 设为 `proceed-in-sandbox`：沙箱内的命令自动运行，不询问；命令要离开沙箱时才询问。`--settings` 只对这次会话有效，不写入 agy 的全局设置。
+  - `--mode plan` 只限制写入，不会自动批准命令。漏掉 `--settings` 时，连 `ls`、`grep` 都会询问（2026-12-25 实际出过这个错）。其他流程或规则文件启动只读 agy 时，也要带这个参数。
+  - 2026-12-25 实测（agy 1.6.4，`--mode plan --sandbox`）：`python3 -c` 读文件、`find` 加循环、`grep … || echo`、对 `--add-dir` 目录运行 `git -C <路径> log` 都没有询问。写工作区、写 `--add-dir` 目录、`git commit` 都被沙箱挡住。沙箱内没有网络。对没有加入的目录运行 `git -C` 直接失败，也不询问。改这个文件后用同样的方法再测一次。
+  - 沙箱不挡临时目录：`/private/tmp` 中工作区以外的目录可以写入。重要文件不要放在那里。
+  - 这条取代 2026-12-14 的放行清单。那份清单按命令开头放行 `ls`、`grep` 等命令，agy 常用的 `python3 -c`、`node -e`、`find`、`for` 循环和 `git -C` 仍然询问。
+  - Codex（`-a never`）和 Claude Code（plan 模式）运行查看类命令时本来就不询问，不需要这个文件。2026-12-14 实测（Claude Code 2.1.332）：plan 模式运行 `ls -la`、`ls -la && wc -l a.txt`、`cat a.txt | head -1`、`git log` 都没有询问。
 - Codex 只读模式下，命令在只读沙箱中运行，不提问。写入会失败，失败结果返回给模型。Codex 在只读沙箱中可以读工作区外的文件，所以不加 `--add-dir`（Codex 的 `--add-dir` 表示额外的可写目录）。
 - agy 的模型名以 `-high` 等结尾时，名字已经包含推理强度，不再加 `--effort`。否则加 `--effort <effort>`。
 - `--add-dir <仓库>-wt` 让 agy 和 Claude Code 能读工作区外的 plan.md 和任务说明。不加时，每读一个这样的文件都会要求许可。
@@ -147,6 +149,8 @@ description: 多模型协作写代码的流程。任一助手（Claude Code、Co
    - “派发后不盯进度”是用户在 2026-12-10 定的规则。2026-12-11 补充：每个代理一次 `hc wait`（后台或阻塞）不算盯进度；反复 `hc wait`、`hc read` 或 `sleep` 仍然不做。第 2 条启动时的短暂等待（处理信任和升级提示）不受影响。
    - 收到 `blocked` 通知时，先 `hc read <名字> --lines 0` 看屏幕：
      - 只读角色：读文件和查看类命令（`cat`、`grep`、`git log`、`git diff`）选“只许可这一次”。写文件、改 git 状态、安装软件、联网发送的请求，用 `hc keys <名字> Escape` 拒绝。
+       - agy 只读角色此时询问，表示命令要离开沙箱。默认拒绝。
+       - agy 收到 `Escape` 后中断整轮任务，不只是跳过这条命令（2026-12-25 实际出过）。拒绝后用 `hc send` 说明改用什么方法，并让它继续，再重新开一个 `hc wait`。
      - 只读角色完成时问“是否开始执行”或“是否开始实现”：不要同意，用 `Escape` 拒绝，然后取结果。同意会让它离开只读模式。
      - 完全访问角色通常不提问。如果仍出现，属于任务范围的选“只许可这一次”，不属于的用 `Escape` 取消。
      - 不要选“Persist to settings.json”或其他永久许可。
@@ -271,7 +275,7 @@ description: 多模型协作写代码的流程。任一助手（Claude Code、Co
 - 协调者建立集成分支和集成 worktree：`git worktree add -b <任务>-integration <仓库>-wt/integration <基线>`。合并全部实现分支（单人任务合并 1 个），解决冲突，运行项目检查。
 - 独立新开检查者终端（不复用任何实现者的会话或上下文），用只读命令启动，cwd 是集成 worktree。派发前：
   1. `snap <集成 worktree> <仓库>-wt/.mmw/review.json`。
-  2. 把改动写成文件：`git -C <集成 worktree> diff <基线>...HEAD > <仓库>-wt/.mmw/review.diff`，`git -C <集成 worktree> diff --stat <基线>...HEAD > <仓库>-wt/.mmw/review.stat`。检查者读这两个文件，不运行 git。原因：worktree 中的 `.git` 是指向主仓库 `.git/worktrees/…` 的文件，在只读 agy 的工作区之外，沙箱不让 git 读，批准了也执行失败；`git -C <路径> diff` 的开头是 `git -C`，也不在放行清单里，每条都要批准（2026-12-18 实际出过这个错）。
+  2. 把改动写成文件：`git -C <集成 worktree> diff <基线>...HEAD > <仓库>-wt/.mmw/review.diff`，`git -C <集成 worktree> diff --stat <基线>...HEAD > <仓库>-wt/.mmw/review.stat`。检查者读这两个文件，不运行 git。原因：worktree 中的 `.git` 是指向主仓库 `.git/worktrees/…` 的文件，在只读 agy 的工作区之外，沙箱不让 git 读，命令会失败（2026-12-18 实际出过这个错）。
 - 任务说明给出：plan.md 路径（包括“已排除的做法”）；基线分支；`.mmw/review.diff` 和 `.mmw/review.stat` 的路径；项目检查的结果。写明下面的规则：
   - 你只列问题，不决定能不能合并。改不改由协调者决定。
   - 只审这次改动。报问题前，先查调用方、项目已有的设计决定、文档和已有的检查。不把已有的设计报成新问题。

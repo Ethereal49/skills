@@ -1,32 +1,3 @@
 {
-  "permissions": {
-    "allow": [
-      "command(ls)",
-      "command(cat)",
-      "command(head)",
-      "command(tail)",
-      "command(wc)",
-      "command(stat)",
-      "command(file)",
-      "command(grep)",
-      "command(rg)",
-      "command(diff)",
-      "command(du)",
-      "command(tree)",
-      "command(sort)",
-      "command(uniq)",
-      "command(cut)",
-      "command(jq)",
-      "command(pwd)",
-      "command(sed -n)",
-      "command(git log)",
-      "command(git diff)",
-      "command(git show)",
-      "command(git status)",
-      "command(git grep)",
-      "command(git ls-files)",
-      "command(git blame)",
-      "command(git rev-parse)"
-    ]
-  }
+  "toolPermission": "proceed-in-sandbox"
 }
